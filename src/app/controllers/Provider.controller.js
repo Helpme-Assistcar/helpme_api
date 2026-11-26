@@ -1,4 +1,5 @@
 const ProviderService = require("../services/Provider.service");
+const Validate = require("../schemas/Common.schemas");
 
 class ProviderController {
   async findProvider(req, res) {
@@ -17,6 +18,8 @@ class ProviderController {
     try {
       const userId = req.userId;
       const { status } = req.body;
+      const invalid = Validate.oneOf(status, ["ONLINE", "OFFLINE"], "Status");
+      if (invalid) return res.status(400).json({ message: invalid });
 
       const data = await ProviderService.changeStatus(userId, status);
       return res.json(data);
@@ -30,7 +33,9 @@ class ProviderController {
   async findClientService(req, res) {
     try {
       const { id } = req.params;
-      const data = await ProviderService.findClientService(id);
+      const invalid = Validate.uuid(id, "Chamado");
+      if (invalid) return res.status(400).json({ message: invalid });
+      const data = await ProviderService.findClientService(id, req.userId);
       return res.json(data);
     } catch (error) {
       return res
@@ -42,12 +47,16 @@ class ProviderController {
   async updateLocation(req, res) {
     try {
       const userId = req.userId;
-      const { latitude, longitude } = req.body;
+      const coords = Validate.coordinates(
+        req.body.latitude,
+        req.body.longitude,
+      );
+      if (coords.error) return res.status(400).json({ message: coords.error });
 
       const data = await ProviderService.updateLocation(
         userId,
-        latitude,
-        longitude,
+        coords.latitude,
+        coords.longitude,
       );
       return res.json(data);
     } catch (error) {
@@ -101,6 +110,20 @@ class ProviderController {
       await ProviderService.updatePlanInactive(userId);
 
       return res.status(200).json({ message: "Usuário atualizado." });
+    } catch (error) {
+      return res
+        .status(error.statusCode || 500)
+        .json({ message: error.message });
+    }
+  }
+
+  async updatePlanActive(req, res) {
+    try {
+      const { userId } = req;
+
+      await ProviderService.updatePlanActive(userId);
+
+      return res.status(200).json({ message: "Plano reativado." });
     } catch (error) {
       return res
         .status(error.statusCode || 500)

@@ -2,9 +2,18 @@ const express = require("express");
 const http = require("http");
 const cors = require("cors");
 const compression = require("compression");
+const helmet = require("helmet");
 const { Server } = require("socket.io");
 
 const routes = require("../src/app/routes/routes");
+const { globalLimiter } = require("./app/middlewares/MiddlewareRateLimit");
+
+// Origens web liberadas no CORS (lista separada por vírgula em CORS_ORIGINS).
+// O app mobile não envia Origin, então não depende desta lista.
+const corsOrigins = (process.env.CORS_ORIGINS || "")
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 require("./database/index");
 
 class App {
@@ -13,7 +22,7 @@ class App {
     this.server = http.createServer(this.app);
 
     this.io = new Server(this.server, {
-      cors: { origin: "*" }, // libera para qualquer origem (inclui Expo)
+      cors: { origin: corsOrigins },
     });
 
     // Mapa para guardar os profissionais conectados
@@ -31,22 +40,28 @@ class App {
   }
 
   middlewares() {
+    // O Render fica na frente da API como proxy: sem isso o rate limit veria
+    // todo mundo com o mesmo IP.
+    this.app.set("trust proxy", 1);
+    this.app.disable("x-powered-by");
+
+    this.app.use(helmet());
     this.app.use(
       cors({
-        origin: ["http://localhost:3000", "*"], // adiciona * para mobile
+        origin: corsOrigins,
         methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allowedHeaders: ["Content-Type", "Authorization"],
-        credentials: true,
-      })
+      }),
     );
+    this.app.use(globalLimiter);
 
     this.app.use(compression());
-    this.app.use(
-      express.json({
-        limit: "80MB",
-      })
-    );
-    this.app.use(cors());
+    this.app.use(express.json({ limit: "10mb" }));
+    // No Express 5 o body fica undefined sem JSON; os controllers esperam {}.
+    this.app.use((req, res, next) => {
+      req.body = req.body ?? {};
+      next();
+    });
   }
 
   sockets() {
@@ -84,6 +99,23 @@ class App {
 
   routes() {
     this.app.use(routes);
+
+    this.app.use((req, res) => {
+      res.status(404).json({ message: "Rota não encontrada" });
+    });
+
+    // JSON malformado ou corpo grande demais viram 400/413 em vez de 500.
+    // eslint-disable-next-line no-unused-vars
+    this.app.use((err, req, res, next) => {
+      if (err.type === "entity.parse.failed") {
+        return res.status(400).json({ message: "JSON inválido" });
+      }
+      if (err.type === "entity.too.large") {
+        return res.status(413).json({ message: "Conteúdo grande demais" });
+      }
+      console.error("Erro não tratado:", err);
+      return res.status(500).json({ message: "Erro interno no servidor" });
+    });
   }
 }
 

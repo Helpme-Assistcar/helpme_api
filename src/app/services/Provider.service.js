@@ -1,5 +1,6 @@
 const { literal } = require("sequelize");
 const AppError = require("../errors/AppError");
+const RevenueCatService = require("./RevenueCat.service");
 
 const {
   Users,
@@ -36,10 +37,15 @@ class ProviderService {
   async changeStatus(userId, status) {
     const provider = await ProviderProfile.findOne({
       where: { user_id: userId },
-      attributes: ["id", "status"],
+      attributes: ["id", "status", "plan_active"],
     });
 
     if (!provider) throw new AppError(403, "Profissional não encontrado");
+
+    // Sem plano ativo o profissional não pode ficar online.
+    if (status === "ONLINE" && !provider.plan_active) {
+      throw new AppError(403, "Plano inativo. Renove para ficar online.");
+    }
 
     const newStatus = status
       ? status
@@ -52,7 +58,13 @@ class ProviderService {
     return provider; // opcional, pode retornar o novo status se quiser
   }
 
-  async findClientService(id) {
+  // Dados do cliente de um chamado: só para o profissional desse chamado.
+  async findClientService(id, userId) {
+    const provider = await ProviderProfile.findOne({
+      where: { user_id: userId },
+      attributes: ["id"],
+    });
+
     const service = await ServiceRequest.findByPk(id, {
       include: [
         {
@@ -71,7 +83,9 @@ class ProviderService {
       ],
     });
 
-    if (!service) throw new AppError(403, "Serviço não encontrado");
+    if (!provider || !service || service.provider_id !== provider.id) {
+      throw new AppError(404, "Serviço não encontrado");
+    }
 
     return service;
   }
@@ -200,6 +214,26 @@ class ProviderService {
         error.message || "Erro ao atualizar o plano do usuário.",
       );
     }
+  }
+
+  // Reativa o plano depois de uma renovação. Não confiamos no app: o
+  // pagamento é confirmado direto no RevenueCat, com o mesmo id usado no login
+  // do SDK (o id do usuário no nosso banco).
+  async updatePlanActive(id) {
+    const provider = await ProviderProfile.findOne({
+      where: { user_id: id },
+      attributes: ["id", "plan_active"],
+    });
+
+    if (!provider) throw new AppError(404, "Usuário não encontrado.");
+
+    const payment = await RevenueCatService.getEntitlementStatus(String(id));
+    if (!payment.active) {
+      throw new AppError(402, "Pagamento não confirmado. Tente novamente.");
+    }
+
+    await provider.update({ plan_active: true });
+    return { plan_active: true };
   }
 }
 

@@ -1,4 +1,5 @@
 const ClientService = require("../services/Client.service");
+const Validate = require("../schemas/Common.schemas");
 
 class ClientController {
   async findClient(req, res) {
@@ -15,11 +16,22 @@ class ClientController {
 
   async findAllProviders(req, res) {
     const { service_provided } = req.params;
-    const { lat, lng, distance } = req.query;
+    // O app envia `radius`; `distance` fica por compatibilidade.
+    const { lat, lng, distance, radius: radiusParam } = req.query;
 
-    const latitude = parseFloat(lat);
-    const longitude = parseFloat(lng);
-    const radius = parseInt(distance) || 5000;
+    const coords = Validate.coordinates(lat, lng);
+    if (coords.error) return res.status(400).json({ message: coords.error });
+    const { latitude, longitude } = coords;
+
+    // Raio em metros, entre 100 m e 50 km (padrão 5 km).
+    const requested = Validate.toNumber(radiusParam ?? distance);
+    const radius = Number.isFinite(requested)
+      ? Math.min(Math.max(Math.round(requested), 100), 50000)
+      : 5000;
+
+    if (typeof service_provided !== "string" || service_provided.length > 100) {
+      return res.status(400).json({ message: "Serviço inválido" });
+    }
 
     try {
       const data = await ClientService.findAllProviders(

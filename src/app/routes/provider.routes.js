@@ -40,4 +40,10 @@ routes.patch(
   ProviderController.updatePlanInactive,
 );
 
+routes.patch(
+  "/plan-active",
+  authMiddleware.isAuthenticated,
+  ProviderController.updatePlanActive,
+);
+
 module.exports = routes;

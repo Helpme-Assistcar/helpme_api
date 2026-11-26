@@ -7,10 +7,59 @@ const {
   ProviderProfile,
 } = require("../models");
 
+// Dados de usuário que podem ir para a outra parte do chamado. Nunca incluir
+// senha, segredos de 2FA etc.
+const PUBLIC_USER_ATTRIBUTES = ["id", "name", "photo", "email", "phone"];
+
+// Chamados nesses status já terminaram e não podem mais ser alterados.
+const FINAL_STATUSES = [
+  "REJECTED",
+  "CANCELLED_CLIENT",
+  "CANCELLED_PROVIDER",
+  "DONE",
+  "AWAITING_PAYMENT",
+  "PAID",
+  "CLOSED",
+];
+const IN_PROGRESS_STATUSES = ["ACCEPTED", "IN_ROUTE", "ARRIVED", "WORKING"];
+
 class ServiceRequestService {
-  async accept(req, id) {
-    const serviceRequest = await ServiceRequest.findByPk(id);
-    if (!serviceRequest) throw new AppError(403, "Serviço não encontrado");
+  // Busca o chamado garantindo que ele é do profissional logado.
+  async #findForProvider(serviceId, userId) {
+    const provider = await ProviderProfile.findOne({
+      where: { user_id: userId },
+      attributes: ["id"],
+    });
+    const serviceRequest = await ServiceRequest.findByPk(serviceId);
+
+    // Mesmo erro para "não existe" e "não é seu": não revela ids alheios.
+    if (!provider || !serviceRequest || serviceRequest.provider_id !== provider.id) {
+      throw new AppError(404, "Serviço não encontrado");
+    }
+    return serviceRequest;
+  }
+
+  // Busca o chamado garantindo que ele é do cliente logado.
+  async #findForClient(serviceId, userId) {
+    const serviceRequest = await ServiceRequest.findByPk(serviceId);
+    if (!serviceRequest || serviceRequest.client_id !== userId) {
+      throw new AppError(404, "Serviço não encontrado");
+    }
+    return serviceRequest;
+  }
+
+  #assertNotFinished(serviceRequest) {
+    if (FINAL_STATUSES.includes(serviceRequest.status)) {
+      throw new AppError(409, "Este chamado já foi encerrado");
+    }
+  }
+
+  async accept(req, id, user_id) {
+    const serviceRequest = await this.#findForProvider(id, user_id);
+    if (serviceRequest.status === "ACCEPTED") return serviceRequest;
+    if (serviceRequest.status !== "PENDING") {
+      throw new AppError(409, "Este chamado não está mais disponível");
+    }
 
     const io = req.app.get("io");
     const connectedCustomer = req.app.get("connectedCustomers");
@@ -29,7 +78,7 @@ class ServiceRequestService {
       );
     }
 
-    serviceRequest.update({
+    await serviceRequest.update({
       accepted_at: new Date(),
       started_at: new Date(),
       status: "ACCEPTED",
@@ -39,8 +88,9 @@ class ServiceRequestService {
   }
 
   async cancel(req, service_id, user_id) {
-    const serviceRequest = await ServiceRequest.findByPk(service_id);
-    if (!serviceRequest) throw new AppError(403, "Serviço não encontrado");
+    const serviceRequest = await this.#findForProvider(service_id, user_id);
+    if (serviceRequest.status === "CANCELLED_PROVIDER") return serviceRequest;
+    this.#assertNotFinished(serviceRequest);
 
     const io = req.app.get("io");
     const connectedCustomer = req.app.get("connectedCustomers");
@@ -59,7 +109,7 @@ class ServiceRequestService {
       );
     }
 
-    serviceRequest.update({
+    await serviceRequest.update({
       cancelled_at: new Date(),
       cancelled_by: user_id,
       status: "CANCELLED_PROVIDER",
@@ -69,8 +119,11 @@ class ServiceRequestService {
   }
 
   async completed(req, service_id, user_id) {
-    const serviceRequest = await ServiceRequest.findByPk(service_id);
-    if (!serviceRequest) throw new AppError(403, "Serviço não encontrado");
+    const serviceRequest = await this.#findForProvider(service_id, user_id);
+    if (serviceRequest.status === "DONE") return serviceRequest;
+    if (!IN_PROGRESS_STATUSES.includes(serviceRequest.status)) {
+      throw new AppError(409, "Só é possível concluir um chamado aceito");
+    }
 
     const io = req.app.get("io");
     const connectedCustomer = req.app.get("connectedCustomers");
@@ -90,14 +143,15 @@ class ServiceRequestService {
       );
     }
 
-    serviceRequest.update({ completed_at: new Date(), status: "DONE" });
+    await serviceRequest.update({ completed_at: new Date(), status: "DONE" });
 
     return serviceRequest;
   }
 
   async clientCancel(req, service_id, user_id) {
-    const serviceRequest = await ServiceRequest.findByPk(service_id);
-    if (!serviceRequest) throw new AppError(403, "Serviço não encontrado");
+    const serviceRequest = await this.#findForClient(service_id, user_id);
+    if (serviceRequest.status === "CANCELLED_CLIENT") return serviceRequest;
+    this.#assertNotFinished(serviceRequest);
 
     const io = req.app.get("io");
     const connectedProfessionals = req.app.get("connectedProfessionals");
@@ -118,7 +172,7 @@ class ServiceRequestService {
       );
     }
 
-    serviceRequest.update({
+    await serviceRequest.update({
       cancelled_at: new Date(),
       cancelled_by: user_id,
       status: "CANCELLED_CLIENT",
@@ -127,7 +181,8 @@ class ServiceRequestService {
     return serviceRequest;
   }
 
-  async findReq(service_id) {
+  // Só o cliente ou o profissional do chamado podem consultá-lo.
+  async findReq(service_id, userId) {
     const serviceRequest = await ServiceRequest.findByPk(service_id, {
       include: [
         {
@@ -137,6 +192,7 @@ class ServiceRequestService {
             {
               model: Users,
               as: "user",
+              attributes: PUBLIC_USER_ATTRIBUTES,
             },
           ],
         },
@@ -147,12 +203,17 @@ class ServiceRequestService {
             {
               model: Users,
               as: "user",
+              attributes: PUBLIC_USER_ATTRIBUTES,
             },
           ],
         },
       ],
     });
-    if (!serviceRequest) throw new AppError(403, "Serviço não encontrado");
+    const isClient = serviceRequest?.client_id === userId;
+    const isProvider = serviceRequest?.provider?.user_id === userId;
+    if (!serviceRequest || (!isClient && !isProvider)) {
+      throw new AppError(404, "Serviço não encontrado");
+    }
 
     return serviceRequest;
   }
@@ -175,6 +236,7 @@ class ServiceRequestService {
             {
               model: Users,
               as: "user",
+              attributes: PUBLIC_USER_ATTRIBUTES,
             },
           ],
         },
@@ -203,6 +265,7 @@ class ServiceRequestService {
             {
               model: Users,
               as: "user",
+              attributes: PUBLIC_USER_ATTRIBUTES,
             },
           ],
         },
