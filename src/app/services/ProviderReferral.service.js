@@ -1,5 +1,6 @@
 const { Op } = require("sequelize");
 const EmailService = require("./Email.service");
+const RevenueCatService = require("./RevenueCat.service");
 
 const {
   ProviderProfile,
@@ -16,7 +17,7 @@ class ProviderReferralService {
   // pagamento costuma acontecer com um ID anônimo, então casamos o
   // profissional por qualquer um dos IDs do evento: o ID anônimo guardado no
   // cadastro, ou o nosso user_id (depois do Purchases.logIn).
-  async handlePaymentEvent(event) {
+  async findProviderByEvent(event) {
     const candidateIds = [
       ...new Set(
         [
@@ -36,6 +37,42 @@ class ProviderReferralService {
         ],
       },
     });
+
+    return { provider, candidateIds };
+  }
+
+  // Chamado pelo webhook em EXPIRATION e CANCELLATION. Cancelar só desliga a
+  // renovação automática: o profissional segue com acesso até o fim do período
+  // pago. Por isso o plano só é encerrado se o RevenueCat confirmar que o
+  // acesso acabou (expiração, ou cancelamento com reembolso).
+  async handlePlanEndEvent(event) {
+    const { provider, candidateIds } = await this.findProviderByEvent(event);
+    if (!provider) return { handled: false };
+
+    let stillActive;
+    try {
+      const payment = await RevenueCatService.getEntitlementStatus(
+        event.app_user_id || candidateIds[0],
+      );
+      stillActive = payment.active;
+    } catch (error) {
+      // Sem resposta do RevenueCat: só encerra se o próprio evento já indica
+      // que o período acabou, nunca por um cancelamento ainda dentro do prazo.
+      stillActive = !(
+        event.type === "EXPIRATION" &&
+        event.expiration_at_ms &&
+        event.expiration_at_ms <= Date.now()
+      );
+    }
+
+    if (stillActive) return { handled: true, deactivated: false };
+
+    await provider.update({ plan_active: false, status: "OFFLINE" });
+    return { handled: true, deactivated: true, providerId: provider.id };
+  }
+
+  async handlePaymentEvent(event) {
+    const { provider } = await this.findProviderByEvent(event);
     if (!provider) {
       // Evento de alguém que não é profissional nosso (ex.: usuário de teste
       // do RevenueCat) ou compra ainda sem cadastro — ignora silenciosamente.
