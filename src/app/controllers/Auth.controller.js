@@ -7,13 +7,15 @@ class AuthController {
   // --------- REGISTROS ---------
   async registerCustomer(req, res) {
     try {
-      const { name, mail, email, password, phone, photo } = req.body;
+      const { name, mail, email, password, phone, photo, google_id_token } =
+        req.body;
       const data = await AuthService.registerCustomer({
         name,
         mail: mail || email,
         password,
         phone,
         photo,
+        google_id_token,
       });
       return res.status(201).json(data);
     } catch (error) {
@@ -35,6 +37,7 @@ class AuthController {
         photo,
         affiliate_code,
         revenuecat_app_user_id,
+        google_id_token,
       } = req.body;
 
       const data = await AuthService.registerProvider({
@@ -46,6 +49,7 @@ class AuthController {
         photo,
         affiliate_code,
         revenuecat_app_user_id,
+        google_id_token,
       });
       return res.status(201).json(data);
     } catch (error) {
@@ -124,6 +128,10 @@ class AuthController {
   async reset2FA(req, res) {
     try {
       const { id } = req.params;
+      // Só o próprio usuário pode resetar o 2FA da conta.
+      if (id !== req.userId) {
+        return res.status(403).json({ message: "Acesso negado" });
+      }
       const data = await AuthService.reset2FA(id);
       return res.json(data);
     } catch (error) {
@@ -147,8 +155,8 @@ class AuthController {
 
   async googleLogin(req, res) {
     try {
-      const { email } = req.body;
-      const response = await AuthService.googleLogin(email);
+      const { idToken } = req.body;
+      const response = await AuthService.googleLogin(idToken);
       return res.status(200).json(response);
     } catch (error) {
       return res

@@ -7,9 +7,10 @@ const { Users, ClientProfile, ProviderProfile, ProviderReferral } = require("../
 const TokenManager = require("../../utils/Token.manager");
 const RefreshTokenService = require("./RefreshToken.service");
 const RevenueCatService = require("./RevenueCat.service");
+const GoogleAuthService = require("./GoogleAuth.service");
 const AuthInteractor = require("../interactors/AuthInteractor");
 
-const { Sequelize, Op } = require("sequelize");
+const { Sequelize, Op, where, fn, col } = require("sequelize");
 
 const REFERRAL_AMOUNT = 39.9;
 
@@ -56,8 +57,18 @@ class AuthService {
     });
   }
 
+  // Cadastro iniciado pelo Google: o e-mail da conta passa a ser o do idToken
+  // conferido com o Google, e não o que veio no formulário.
+  async #resolveSignupEmail(mail, googleIdToken) {
+    if (!googleIdToken) return mail;
+    const google = await GoogleAuthService.verifyIdToken(googleIdToken);
+    return google.email;
+  }
+
   // --------- REGISTROS ---------
-  async registerCustomer({ name, mail, password, phone, photo }) {
+  async registerCustomer({ name, mail, password, phone, photo, google_id_token }) {
+    mail = await this.#resolveSignupEmail(mail, google_id_token);
+
     const invalid = AuthSchemas.registerCustomerSchema({
       name,
       mail,
@@ -117,7 +128,10 @@ class AuthService {
     photo,
     affiliate_code,
     revenuecat_app_user_id,
+    google_id_token,
   }) {
+    mail = await this.#resolveSignupEmail(mail, google_id_token);
+
     const invalid = AuthSchemas.registerProviderSchema({
       name,
       mail,
@@ -398,9 +412,13 @@ class AuthService {
       return { accessToken: tokens.accessToken, type: "PROVIDER", id: user.id };
     }
   }
-  async googleLogin(email) {
+  // O e-mail vem do idToken já conferido com o Google, nunca do corpo da
+  // requisição: assim só entra quem realmente é dono da conta Google.
+  async googleLogin(idToken) {
+    const { email } = await GoogleAuthService.verifyIdToken(idToken);
+
     const user = await Users.findOne({
-      where: { email },
+      where: where(fn("lower", col("email")), email),
       attributes: ["id", "name", "email"],
     });
     if (!user) throw new AppError(404, "Usuário não encontrado");
