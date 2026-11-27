@@ -4,10 +4,10 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "start": "nodemon ./src/server.js",
+    "start": "node src/scripts/guardDatabase.js --server && nodemon ./src/server.js",
     "start:prod": "node ./src/server.js",
-    "restart": "npx sequelize-cli db:migrate:undo:all && npx sequelize-cli db:migrate && npx sequelize-cli db:seed:all",
-    "seed": "npx sequelize-cli db:seed:all",
+    "restart": "node src/scripts/guardDatabase.js && npx sequelize-cli db:migrate:undo:all && npx sequelize-cli db:migrate && npx sequelize-cli db:seed:all",
+    "seed": "node src/scripts/guardDatabase.js && npx sequelize-cli db:seed:all",
     "migrate": "npx sequelize-cli db:migrate",
     "create:migration": "npx sequelize-cli migration:create --name",
     "create:seeder": "npx sequelize-cli seed:create --name",
