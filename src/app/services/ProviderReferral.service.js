@@ -134,7 +134,8 @@ class ProviderReferralService {
     const results = [];
     for (const [clientId, clientReferrals] of byClient) {
       const user = clientReferrals[0].client?.user;
-      if (!user?.email) continue;
+      // Conta excluída (e-mail anonimizado): não há para quem enviar.
+      if (!user?.email || user.email.endsWith("@helpme.invalid")) continue;
 
       const totalAmount = clientReferrals.reduce(
         (sum, r) => sum + Number(r.amount),
