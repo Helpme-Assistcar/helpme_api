@@ -1,5 +1,6 @@
 const express = require("express");
 const http = require("http");
+const path = require("path");
 const cors = require("cors");
 const compression = require("compression");
 const helmet = require("helmet");
@@ -98,6 +99,14 @@ class App {
   }
 
   routes() {
+    // Páginas públicas exigidas pela Google Play: /privacidade e /excluir-conta.
+    this.app.use(
+      express.static(path.join(__dirname, "..", "public"), {
+        extensions: ["html"],
+        maxAge: "1h",
+      }),
+    );
+
     this.app.use(routes);
 
     this.app.use((req, res) => {
