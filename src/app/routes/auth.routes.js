@@ -5,6 +5,7 @@ const routes = Router();
 const AuthController = require("../controllers/Auth.controller");
 const authMiddleware = require("../middlewares/MiddlewareAuth");
 const RefreshTokenController = require("../controllers/RefreshToken.controller");
+const { loginLimiter } = require("../middlewares/MiddlewareRateLimit");
 
 // Registro
 routes.post("/customer/register", AuthController.registerCustomer);
@@ -12,8 +13,8 @@ routes.post("/provider/register", AuthController.registerProvider);
 routes.post("/register/email", AuthController.emailExist);
 
 // Login
-routes.post("/customer/login", AuthController.customerLogin);
-routes.post("/provider/login", AuthController.providerLogin);
+routes.post("/customer/login", loginLimiter, AuthController.customerLogin);
+routes.post("/provider/login", loginLimiter, AuthController.providerLogin);
 
 // 2FA - apenas prestador
 routes.get(

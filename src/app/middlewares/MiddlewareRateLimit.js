@@ -26,4 +26,17 @@ const authLimiter = rateLimit({
   ),
 });
 
-module.exports = { globalLimiter, authLimiter };
+// Login por senha: conta só as tentativas que falham (resposta 4xx/5xx), então
+// quem acerta a senha não é afetado. Após 10 erros seguidos, espera a janela.
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  skipSuccessfulRequests: true,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: message(
+    "Muitas tentativas de login. Aguarde alguns minutos e tente novamente.",
+  ),
+});
+
+module.exports = { globalLimiter, authLimiter, loginLimiter };
