@@ -89,8 +89,14 @@ class ServiceRequestService {
 
   async cancel(req, service_id, user_id) {
     const serviceRequest = await this.#findForProvider(service_id, user_id);
-    if (serviceRequest.status === "CANCELLED_PROVIDER") return serviceRequest;
+    if (["CANCELLED_PROVIDER", "REJECTED"].includes(serviceRequest.status)) {
+      return serviceRequest;
+    }
     this.#assertNotFinished(serviceRequest);
+
+    // Cancelar um chamado ainda pendente é uma recusa; depois do aceite é um
+    // cancelamento.
+    const declined = serviceRequest.status === "PENDING";
 
     const io = req.app.get("io");
     const connectedCustomer = req.app.get("connectedCustomers");
@@ -101,6 +107,7 @@ class ServiceRequestService {
     if (targetSocket) {
       io.to(targetSocket).emit("call_cancelled", {
         accepted: false,
+        declined,
         customerId: serviceRequest?.client_id,
         serviceRequestId: serviceRequest.id,
       });
@@ -112,7 +119,7 @@ class ServiceRequestService {
     await serviceRequest.update({
       cancelled_at: new Date(),
       cancelled_by: user_id,
-      status: "CANCELLED_PROVIDER",
+      status: declined ? "REJECTED" : "CANCELLED_PROVIDER",
     });
 
     return serviceRequest;
@@ -228,6 +235,7 @@ class ServiceRequestService {
 
     const services = await ServiceRequest.findAll({
       where: { provider_id: provider.id },
+      order: [["created_at", "DESC"]],
       include: [
         {
           model: ClientProfile,
@@ -257,6 +265,7 @@ class ServiceRequestService {
 
     const services = await ServiceRequest.findAll({
       where: { client_id: client.user_id },
+      order: [["created_at", "DESC"]],
       include: [
         {
           model: ProviderProfile,
