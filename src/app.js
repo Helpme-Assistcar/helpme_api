@@ -71,27 +71,36 @@ class App {
 
       socket.on("register_professional", ({ professionalId }) => {
         console.log(`👨‍🔧 Profissional ${professionalId} conectado`);
-        this.connectedProfessionals.set(professionalId, socket.id);
+        // Sala por usuário: o mesmo profissional pode ter mais de um socket
+        // (home e tela de atendimento) e todos recebem os eventos.
+        const room = `professional:${professionalId}`;
+        socket.join(room);
+        this.connectedProfessionals.set(professionalId, room);
       });
 
       socket.on("register_customer", ({ customerId }) => {
         console.log(`🙋 Cliente ${customerId} conectado`);
-        this.connectedCustomers.set(customerId, socket.id);
+        const room = `customer:${customerId}`;
+        socket.join(room);
+        this.connectedCustomers.set(customerId, room);
       });
 
       socket.on("disconnect", () => {
-        for (let [id, sId] of this.connectedProfessionals.entries()) {
-          if (sId === socket.id) {
+        // O socket já saiu das salas; só remove o registro se não sobrou
+        // nenhum outro socket do mesmo usuário.
+        const isEmpty = (room) =>
+          (this.io.sockets.adapter.rooms.get(room)?.size ?? 0) === 0;
+
+        for (const [id, room] of this.connectedProfessionals.entries()) {
+          if (isEmpty(room)) {
             console.log(`❌ Profissional ${id} desconectado`);
             this.connectedProfessionals.delete(id);
-            break;
           }
         }
-        for (let [id, sId] of this.connectedCustomers.entries()) {
-          if (sId === socket.id) {
+        for (const [id, room] of this.connectedCustomers.entries()) {
+          if (isEmpty(room)) {
             console.log(`🚫 Cliente ${id} desconectado`);
             this.connectedCustomers.delete(id);
-            return;
           }
         }
       });
