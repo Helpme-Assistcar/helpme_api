@@ -3,8 +3,10 @@ const AppError = require("../errors/AppError");
 
 // IDs de cliente OAuth aceitos como "audience" do idToken. O app Android
 // pede o token com o webClientId, por isso ele é o padrão. Os IDs de
-// cliente não são segredo (já vão dentro do app).
+// cliente não são segredo (já vão dentro do app). O primeiro é o do projeto
+// da empresa; o segundo é o antigo, aceito enquanto houver builds com ele.
 const DEFAULT_CLIENT_IDS = [
+  "350493772420-hb52a4pchhnlnv3fbb2c6qb8uogqbpb2.apps.googleusercontent.com",
   "159736125918-odhf7lhm0350rjqsqk3el4v8icif5j8b.apps.googleusercontent.com",
 ];
 
